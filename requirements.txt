@@ -1,0 +1,9 @@
+# Wikipedia Search Engine — Python dependencies
+# All stdlib except difflib-based fuzzy matching (also stdlib).
+# No third-party packages required for core functionality.
+#
+# Optional extras for the Streamlit web UI bonus feature:
+# streamlit>=1.35.0
+#
+# Development / testing:
+# pytest>=8.2.0
