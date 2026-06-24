@@ -1,60 +1,56 @@
 #!/usr/bin/env python3
 """
-build_index.py — Build the inverted index from the corpus/ directory.
+build_index.py
+==============
+Build the persistent inverted index from the corpus/ directory.
 
-Run this ONCE after populating the corpus:
+Run this ONCE before starting the search engine:
+
     python build_index.py
 
-The output is saved to index.json in the project root.
+Reads every *.json file in corpus/, builds a TF-IDF-ready inverted
+index, and writes it to index.json.  Subsequent calls to main.py load
+index.json directly — no rebuilding.
 """
 
 import os
 import sys
 import time
 
-# Make sure the package is importable when run from the project root
-sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from searchengine.indexer import build_index, DEFAULT_CORPUS_DIR, DEFAULT_INDEX_PATH
+from wikisearch.indexer import build, CORPUS_DIR, INDEX_FILE
 
 
-def main():
-    corpus_dir = DEFAULT_CORPUS_DIR
-    index_path = DEFAULT_INDEX_PATH
+def main() -> None:
+    corpus_dir = sys.argv[1] if len(sys.argv) > 1 else CORPUS_DIR
+    index_file = sys.argv[2] if len(sys.argv) > 2 else INDEX_FILE
 
-    # Allow optional overrides via CLI args
-    if len(sys.argv) >= 2:
-        corpus_dir = sys.argv[1]
-    if len(sys.argv) >= 3:
-        index_path = sys.argv[2]
+    print("=" * 50)
+    print("  wikisearch  —  Index Builder")
+    print("=" * 50)
 
     if not os.path.isdir(corpus_dir):
-        print(f"[ERROR] Corpus directory not found: {corpus_dir}")
-        print("Run the scraper first:  python -c \"from searchengine.scraper import *; scrape_articles(ARTICLE_TITLES)\"")
+        print(f"\n[ERROR] corpus directory not found: {corpus_dir}")
+        print("  Run:  python -c \"from wikisearch.fetcher import *; fetch_all(TOPICS)\"")
         sys.exit(1)
 
-    json_files = [f for f in os.listdir(corpus_dir) if f.endswith(".json")]
-    print(f"Found {len(json_files)} article(s) in {corpus_dir}")
+    n = sum(1 for f in os.listdir(corpus_dir) if f.endswith(".json"))
+    print(f"\n  Corpus : {corpus_dir}  ({n} articles)")
+    print(f"  Output : {index_file}\n")
 
-    if len(json_files) < 1:
-        print("[ERROR] Corpus is empty. Populate corpus/ before building the index.")
+    if n == 0:
+        print("[ERROR] No articles found. Populate corpus/ first.")
         sys.exit(1)
 
-    start = time.time()
-    try:
-        idx = build_index(corpus_dir=corpus_dir, index_path=index_path, verbose=True)
-    except Exception as exc:
-        print(f"[ERROR] Failed to build index: {exc}")
-        sys.exit(1)
+    t0 = time.perf_counter()
+    idx = build(corpus_dir=corpus_dir, index_file=index_file, verbose=True)
+    elapsed = time.perf_counter() - t0
 
-    elapsed = time.time() - start
-    num_tokens = len(idx["index"])
-    num_docs   = idx["meta"]["num_docs"]
-
-    print(f"\n✓ Index complete in {elapsed:.2f}s")
-    print(f"  Documents : {num_docs}")
-    print(f"  Unique tokens : {num_tokens:,}")
-    print(f"  Saved to  : {index_path}")
+    print(f"\n  Done in {elapsed:.2f}s")
+    print(f"  Documents    : {idx['stats']['total_docs']}")
+    print(f"  Unique tokens: {len(idx['postings']):,}")
+    print("\nIndex ready.  Start searching with:  python main.py\n")
 
 
 if __name__ == "__main__":
