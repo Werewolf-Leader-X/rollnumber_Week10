@@ -1,183 +1,179 @@
 #!/usr/bin/env python3
 """
-main.py — Interactive CLI for the Intelligent Wikipedia Search Engine.
+main.py  —  wikisearch CLI
+==========================
+Interactive command-line search engine over Wikipedia articles.
 
-Usage:
-    python main.py                  # interactive mode
-    python main.py --query "python" # single query mode (for scripting)
-    python main.py --top 5          # show top 5 results (default: 10)
+Usage
+-----
+    python main.py                        # interactive REPL
+    python main.py -q "machine learning"  # single query, then exit
+    python main.py -q "python" -n 5       # top 5 results
 
-Query syntax supported:
-    python machine learning         → standard multi-word search
-    "machine learning"              → phrase search
-    python AND programming          → boolean AND
-    python OR java                  → boolean OR
-    python NOT java                 → boolean NOT
+Query syntax
+------------
+    calculus                              plain multi-word
+    "quantum mechanics"                   exact phrase
+    python AND programming                boolean AND
+    python OR java                        boolean OR
+    evolution NOT darwin                  boolean NOT
 """
 
+import argparse
 import os
 import sys
-import argparse
 import textwrap
 
-sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from searchengine.engine import SearchEngine
-from searchengine.indexer import DEFAULT_INDEX_PATH
+from colorama import Fore, Style, init as colorama_init
 
+from wikisearch.engine  import SearchEngine
+from wikisearch.indexer import INDEX_FILE
 
-# ---------------------------------------------------------------------------
-# Display helpers
-# ---------------------------------------------------------------------------
+colorama_init(autoreset=True)
 
-RESET  = "\033[0m"
-BOLD   = "\033[1m"
-CYAN   = "\033[36m"
-YELLOW = "\033[33m"
-GREEN  = "\033[32m"
-DIM    = "\033[2m"
-RED    = "\033[31m"
+# ── colour helpers ────────────────────────────────────────────────────────────
 
-def _supports_color() -> bool:
-    return hasattr(sys.stdout, "isatty") and sys.stdout.isatty()
-
-USE_COLOR = _supports_color()
-
-def _c(code: str, text: str) -> str:
-    return f"{code}{text}{RESET}" if USE_COLOR else text
+def _b(s):  return Style.BRIGHT + str(s) + Style.RESET_ALL
+def _c(colour, s): return colour + str(s) + Style.RESET_ALL
 
 
-def print_banner():
-    banner = r"""
-  ____        _ __   ___    ___
- / ___|  ___ | '_ \ / _ \  |_ _|  __ _  _ __
- \___ \ / _ \| |_) | | | |  | |  / _` || '_ \
-  ___) |  __/| |_) | |_| |  | | | (_| || | | |
- |____/ \___||_.__/ \___/  |___| \__, ||_| |_|
-  Wikipedia Search Engine         |___/  v1.0
+# ── display ───────────────────────────────────────────────────────────────────
+
+BANNER = r"""
+ __      __ _  _      _  ____                          _
+ \ \    / /(_)| |    (_)|  _ \  ___   __ _  _ __  ___ | |__
+  \ \  / / | || |/ /  | | |_) |/ _ \ / _` || '__|/ __|| '_ \
+   \ \/ /  | ||   <   | |  _ <|  __/| (_| || |  | (__ | | | |
+    \__/   |_||_|\_\ _|_|_| \_\\___| \__,_||_|   \___||_| |_|
+    Wikipedia Search Engine                           v1.0
 """
-    print(_c(CYAN, banner))
 
 
-def print_results(results, query: str):
+def show_banner(num_docs: int, vocab: int) -> None:
+    print(_c(Fore.CYAN, BANNER))
+    print(f"  Corpus: {_b(num_docs)} articles  |  "
+          f"Vocabulary: {_b(f'{vocab:,}')} tokens\n")
+    print(_c(Fore.WHITE,
+          '  Type a query and press Enter.  '
+          'Type "help" for syntax.  "quit" to exit.\n'))
+
+
+def show_help() -> None:
+    print(_c(Fore.YELLOW, textwrap.dedent("""
+  ┌─ Query Syntax ──────────────────────────────────────────────┐
+  │  plain          calculus                                     │
+  │  phrase         "quantum mechanics"                          │
+  │  AND            python AND programming                       │
+  │  OR             python OR java                               │
+  │  NOT            evolution NOT darwin                         │
+  │  mixed          "deep learning" AND python NOT java          │
+  ├─ Commands ──────────────────────────────────────────────────┤
+  │  help           show this message                            │
+  │  quit / exit    leave the program                            │
+  └─────────────────────────────────────────────────────────────┘
+""")))
+
+
+def show_results(results, query: str) -> None:
     if not results:
-        print(_c(YELLOW, "\n  No results found for: ") + repr(query))
+        print(_c(Fore.YELLOW, f'\n  No results found for "{query}".\n'))
         return
 
-    print(_c(BOLD, f"\n  Top {len(results)} result(s) for: ") + _c(CYAN, repr(query)))
-    print("  " + "─" * 60)
+    print(_c(Fore.GREEN,
+          f'\n  {len(results)} result(s) for: ')
+          + _b(f'"{query}"'))
+    print("  " + "─" * 62)
 
-    for i, r in enumerate(results, 1):
-        score_bar = "█" * min(int(r.score * 2), 20)
-        print(f"\n  {_c(BOLD, str(i) + '.')} {_c(GREEN, r.title)}")
-        print(f"     Score : {_c(YELLOW, f'{r.score:.4f}')}  {_c(DIM, score_bar)}")
+    for r in results:
+        bar_len = min(int(r.score / 2), 25)
+        bar     = "▓" * bar_len
+        print()
+        print(f"  {_b(r.rank)}.  {_c(Fore.CYAN, r.title)}")
+        print(f"      score : {_c(Fore.GREEN, f'{r.score:.4f}')}  "
+              f"{_c(Fore.WHITE, bar)}")
         if r.url:
-            print(f"     URL   : {_c(DIM, r.url)}")
-        if r.summary:
-            wrapped = textwrap.fill(r.summary[:250], width=70,
-                                    initial_indent="     ", subsequent_indent="     ")
-            print(_c(DIM, wrapped))
+            print(f"      url   : {_c(Fore.WHITE, r.url)}")
+        snippet = r.summary[:220].replace("\n", " ")
+        wrapped = textwrap.fill(snippet, width=68,
+                                initial_indent="      ",
+                                subsequent_indent="      ")
+        print(_c(Fore.WHITE, wrapped))
 
     print()
 
 
-def print_suggestions(suggestions: dict):
-    """Print 'did you mean?' suggestions."""
-    for token, suggestion in suggestions.items():
-        if suggestion:
-            print(_c(YELLOW, f"  Did you mean '{suggestion}' instead of '{token}'?"))
+def show_suggestions(suggestions: dict) -> None:
+    for bad, good in suggestions.items():
+        if good:
+            print(_c(Fore.YELLOW,
+                  f'  Did you mean "{good}" instead of "{bad}"?'))
 
 
-def print_help():
-    help_text = """
-  Query Syntax:
-    python machine learning         Standard multi-word search
-    "machine learning"              Phrase search (exact order)
-    python AND programming          Both terms must appear
-    python OR java                  Either term may appear
-    python NOT java                 Exclude documents with 'java'
+# ── interactive REPL ──────────────────────────────────────────────────────────
 
-  Commands:
-    help        Show this help message
-    quit / exit Exit the search engine
-"""
-    print(_c(CYAN, help_text))
-
-
-# ---------------------------------------------------------------------------
-# Interactive loop
-# ---------------------------------------------------------------------------
-
-def interactive_loop(engine: SearchEngine, top_n: int):
-    print_banner()
-    print(f"  Loaded {engine.num_docs} articles.  Type 'help' for query syntax.\n")
+def repl(engine: SearchEngine, top_n: int) -> None:
+    show_banner(engine.num_docs, engine.vocab_size)
 
     while True:
         try:
-            raw = input(_c(BOLD, "  Search > ")).strip()
+            raw = input(_c(Fore.CYAN, "  Search ❯ ")).strip()
         except (EOFError, KeyboardInterrupt):
-            print(_c(DIM, "\n  Goodbye!"))
+            print(_c(Fore.WHITE, "\n  Goodbye!\n"))
             break
 
         if not raw:
             continue
-
-        lower = raw.lower()
-        if lower in ("quit", "exit", "q"):
-            print(_c(DIM, "  Goodbye!"))
+        if raw.lower() in ("quit", "exit", "q"):
+            print(_c(Fore.WHITE, "  Goodbye!\n"))
             break
-        if lower == "help":
-            print_help()
+        if raw.lower() == "help":
+            show_help()
             continue
 
         results = engine.search(raw, top_n=top_n)
-        print_results(results, raw)
+        show_results(results, raw)
 
-        # Did you mean? — only suggest if results were sparse
         if len(results) < 3:
-            suggestions = engine.did_you_mean(raw)
-            print_suggestions(suggestions)
+            show_suggestions(engine.did_you_mean(raw))
 
 
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
+# ── entry point ───────────────────────────────────────────────────────────────
 
-def main():
-    parser = argparse.ArgumentParser(
-        description="Intelligent Wikipedia Search Engine",
+def main() -> None:
+    ap = argparse.ArgumentParser(
+        prog="main.py",
+        description="wikisearch — Intelligent Wikipedia Search Engine",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=textwrap.dedent("""\
             Examples:
               python main.py
-              python main.py --query "machine learning"
-              python main.py --query "python AND programming" --top 5
+              python main.py -q "machine learning"
+              python main.py -q "python AND programming" -n 5
         """),
     )
-    parser.add_argument("--query", "-q", type=str, default=None,
-                        help="Run a single query and exit (non-interactive)")
-    parser.add_argument("--top", "-n", type=int, default=10,
-                        help="Number of results to show (default: 10)")
-    parser.add_argument("--index", type=str, default=DEFAULT_INDEX_PATH,
-                        help="Path to the index file (default: index.json)")
-    args = parser.parse_args()
+    ap.add_argument("-q", "--query", metavar="QUERY",
+                    help="run one query and exit")
+    ap.add_argument("-n", "--top", type=int, default=10, metavar="N",
+                    help="number of results to show (default: 10)")
+    ap.add_argument("--index", default=INDEX_FILE, metavar="FILE",
+                    help="path to index.json")
+    args = ap.parse_args()
 
-    # Load the engine
     try:
-        engine = SearchEngine(index_path=args.index)
+        engine = SearchEngine(index_file=args.index)
     except FileNotFoundError as exc:
-        print(_c(RED, f"\n[ERROR] {exc}\n"))
+        print(_c(Fore.RED, f"\n[ERROR] {exc}\n"))
         sys.exit(1)
 
     if args.query:
-        # Non-interactive single-query mode
         results = engine.search(args.query, top_n=args.top)
-        print_results(results, args.query)
+        show_results(results, args.query)
         if len(results) < 3:
-            suggestions = engine.did_you_mean(args.query)
-            print_suggestions(suggestions)
+            show_suggestions(engine.did_you_mean(args.query))
     else:
-        interactive_loop(engine, top_n=args.top)
+        repl(engine, top_n=args.top)
 
 
 if __name__ == "__main__":
